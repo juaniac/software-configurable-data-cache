@@ -8,15 +8,6 @@ module sdp_ram (
 
 reg [31:0] mem[511:0];
 
-integer i;
-initial begin
-  dataOutA = 32'b0;
-  dataOutB = 32'b0;
-
-  for (i = 0; i < 512; i=i+1)
-    mem[i] = 32'b0;
-end
-
 always @(posedge clkA) begin
   dataOutA <= mem[addrA];
   if(we == 1) mem[addrA] <= dataIn;

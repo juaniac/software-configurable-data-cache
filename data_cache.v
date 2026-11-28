@@ -33,10 +33,10 @@ module data_cache (
   input wire           i_spr_write_policy
 );
 reg [1:0]  conf_cache_size;
-localparam CONF_1KB = 2'b00;
-localparam CONF_2KB = 2'b01;
-localparam CONF_4KB = 2'b10;
-localparam CONF_8KB = 2'b11;
+localparam CONF_CACHE_1KB = 2'b00;
+localparam CONF_CACHE_2KB = 2'b01;
+localparam CONF_CACHE_4KB = 2'b10;
+localparam CONF_CACHE_8KB = 2'b11;
 
 reg [1:0]  conf_associativity;
 localparam CONF_OFF        = 2'b00;
@@ -45,10 +45,10 @@ localparam CONF_2_WAY_SET  = 2'b10;
 localparam CONF_4_WAY_SET  = 2'b11;
 
 reg [1:0]  conf_cache_line_size;
-localparam CONF_16B  = 2'b00;
-localparam CONF_32B  = 2'b01;
-localparam CONF_64B  = 2'b10;
-localparam CONF_128B = 2'b11;
+localparam CONF_LINE_16B  = 2'b00;
+localparam CONF_LINE_32B  = 2'b01;
+localparam CONF_LINE_64B  = 2'b10;
+localparam CONF_LINE_128B = 2'b11;
 
 reg        conf_write_policy;
 localparam CONF_WRITE_BACK    = 1'b0;
@@ -76,15 +76,15 @@ reg  [3:0] ahb5_byte_sel;
 `define LINE_ADDR(addr) ((addr) >> (conf_nb_word_bits + conf_nb_byte_bits))
 `define MEM_ID_ADDR(addr) ((addr) >> (conf_nb_line_bits + conf_nb_word_bits + conf_nb_byte_bits))
 
-reg  [31:0] meta_repl_mask; 
-reg  [31:0] meta_dirty_mask; 
-reg  [31:0] meta_valid_mask;
+reg  [31:0] mask_meta_repl; 
+reg  [31:0] mask_meta_dirty; 
+reg  [31:0] mask_meta_valid;
 
-reg  [31:0] addr_tag_mask;
-reg  [31:0] addr_mem_id_mask;
-reg  [31:0] addr_line_mask;
-reg  [31:0] addr_word_mask;
-reg  [31:0] addr_byte_mask;
+reg  [31:0] mask_addr_tag;
+reg  [31:0] mask_addr_mem_id;
+reg  [31:0] mask_addr_line;
+reg  [31:0] mask_addr_word;
+reg  [31:0] mask_addr_byte;
 
 reg [3:0]  req_state;
 localparam REQ_STATE_ADDR            = 4'b0000;
@@ -135,12 +135,10 @@ reg        lookup_valid [3:0];
 reg        lookup_hit   [3:0];
 reg [5:0]  lookup_repl;
 
-reg [31:0] req_addr;
 reg [31:0] req_addr_tag;
 reg [31:0] req_addr_mem_id;
 reg [31:0] req_addr_line;
 reg [31:0] req_addr_word;
-reg [2:0]  req_size;
 reg        req_we;
 reg [31:0] req_rdata;
 reg [31:0] req_data_mask;
@@ -149,6 +147,10 @@ reg        req_hit;
 reg [1:0]  req_hit_mem_id;
 reg [1:0]  req_miss_mem_id;
 reg        req_miss_dirty;
+
+reg         req_wdata_valid;
+reg  [31:0] req_wdata_;
+wire [31:0] req_wdata;
 
 reg [2:0]  flush_state;
 localparam FLUSH_STATE_IDLE        = 3'b000;
@@ -192,8 +194,8 @@ assign conf_new = {i_spr_cache_size, i_spr_associativity, i_spr_cache_line_size,
 
 always @(posedge i_clk or negedge i_rst_n) begin
   if(~i_rst_n)
-    conf_active <= {CONF_8KB, CONF_DIRECT_MAP, CONF_16B, CONF_WRITE_THROUGH};
-  else if(flush_done | (~flush_pending & |(conf_active ^ conf_new) & ~conf_cache_on))
+    conf_active <= {CONF_CACHE_8KB, CONF_DIRECT_MAP, CONF_LINE_16B, CONF_WRITE_THROUGH};
+  else if(flush_done | (~i_spr_flush & ~flush_pending & ~conf_cache_on & |(conf_active ^ conf_new)))
     conf_active <= conf_new;
 end
 
@@ -204,20 +206,20 @@ always @(*) begin
   conf_write_policy    = conf_active[0];
 
   conf_nb_byte_bits = 6'd2;  
-  conf_nb_word_bits = (conf_cache_line_size == CONF_16B)  ? 6'd2 :
-                      (conf_cache_line_size == CONF_32B)  ? 6'd3 :
-                      (conf_cache_line_size == CONF_64B)  ? 6'd4 :
-                      (conf_cache_line_size == CONF_128B) ? 6'd5 :
-                                                            6'd0;
+  conf_nb_word_bits = (conf_cache_line_size == CONF_LINE_16B)  ? 6'd2 :
+                      (conf_cache_line_size == CONF_LINE_32B)  ? 6'd3 :
+                      (conf_cache_line_size == CONF_LINE_64B)  ? 6'd4 :
+                      (conf_cache_line_size == CONF_LINE_128B) ? 6'd5 :
+                                                                 6'd0;
   conf_nb_mem_id_bits = (conf_associativity == CONF_DIRECT_MAP) ? 6'd2 :
                         (conf_associativity == CONF_2_WAY_SET)  ? 6'd1 :
                         (conf_associativity == CONF_4_WAY_SET)  ? 6'd0 :
                                                                   6'd0;
-  conf_nb_line_bits = ((conf_cache_size == CONF_1KB) ? 6'd10 :
-                      (conf_cache_size == CONF_2KB)  ? 6'd11 :
-                      (conf_cache_size == CONF_4KB)  ? 6'd12 :
-                      (conf_cache_size == CONF_8KB)  ? 6'd13 :
-                                                       6'd0)
+  conf_nb_line_bits = ((conf_cache_size == CONF_CACHE_1KB) ? 6'd10 :
+                      (conf_cache_size == CONF_CACHE_2KB)  ? 6'd11 :
+                      (conf_cache_size == CONF_CACHE_4KB)  ? 6'd12 :
+                      (conf_cache_size == CONF_CACHE_8KB)  ? 6'd13 :
+                                                             6'd0)
                       - (6'd2 + conf_nb_word_bits + conf_nb_byte_bits);
   conf_nb_tag_bits    = 6'd32 - (conf_nb_mem_id_bits + conf_nb_line_bits + conf_nb_word_bits + conf_nb_byte_bits);
 
@@ -227,23 +229,23 @@ always @(*) begin
 end
 
 always @(*) begin
-  meta_repl_mask  = (conf_associativity == CONF_2_WAY_SET) ? 32'b100  :
+  mask_meta_repl  = (conf_associativity == CONF_2_WAY_SET) ? 32'b100  :
                     (conf_associativity == CONF_4_WAY_SET) ? 32'b1100 :
                                                              32'b0;
-  meta_dirty_mask = 32'b10;
-  meta_valid_mask = 32'b1;
+  mask_meta_dirty = 32'b10;
+  mask_meta_valid = 32'b1;
 
-  addr_tag_mask    = (((33'b1 << (conf_nb_tag_bits)) - 1) << (conf_nb_mem_id_bits + conf_nb_line_bits + conf_nb_word_bits + conf_nb_byte_bits));
-  addr_mem_id_mask = (((33'b1 << (conf_nb_mem_id_bits)) - 1) << (conf_nb_line_bits + conf_nb_word_bits + conf_nb_byte_bits));
-  addr_line_mask   = (((33'b1 << (conf_nb_line_bits)) - 1) << (conf_nb_word_bits + conf_nb_byte_bits));
-  addr_word_mask   = (((33'b1 << (conf_nb_word_bits)) - 1) << (conf_nb_byte_bits));
-  addr_byte_mask   = ((33'b1 << (conf_nb_byte_bits)) - 1);
+  mask_addr_tag    = (((33'b1 << (conf_nb_tag_bits)) - 1) << (conf_nb_mem_id_bits + conf_nb_line_bits + conf_nb_word_bits + conf_nb_byte_bits));
+  mask_addr_mem_id = (((33'b1 << (conf_nb_mem_id_bits)) - 1) << (conf_nb_line_bits + conf_nb_word_bits + conf_nb_byte_bits));
+  mask_addr_line   = (((33'b1 << (conf_nb_line_bits)) - 1) << (conf_nb_word_bits + conf_nb_byte_bits));
+  mask_addr_word   = (((33'b1 << (conf_nb_word_bits)) - 1) << (conf_nb_byte_bits));
+  mask_addr_byte   = ((33'b1 << (conf_nb_byte_bits)) - 1);
 
-  ahb5_addr_tag    = i_ahb5_addr & addr_tag_mask;
-  ahb5_addr_mem_id = i_ahb5_addr & addr_mem_id_mask;
-  ahb5_addr_line   = i_ahb5_addr & addr_line_mask;
-  ahb5_addr_word   = i_ahb5_addr & addr_word_mask;
-  ahb5_addr_byte   = i_ahb5_addr & addr_byte_mask;
+  ahb5_addr_tag    = i_ahb5_addr & mask_addr_tag;
+  ahb5_addr_mem_id = i_ahb5_addr & mask_addr_mem_id;
+  ahb5_addr_line   = i_ahb5_addr & mask_addr_line;
+  ahb5_addr_word   = i_ahb5_addr & mask_addr_word;
+  ahb5_addr_byte   = i_ahb5_addr & mask_addr_byte;
   case (i_ahb5_size)
 		3'b000:
 			case(ahb5_addr_byte)
@@ -263,7 +265,7 @@ always @(*) begin
 end
 
 always @(*) begin
-  req_cacheable_addr   = (req_state == REQ_STATE_STALL) ? ~req_addr[31] : ~i_ahb5_addr[31];
+  req_cacheable_addr   = (req_state == REQ_STATE_STALL) ? ~req_addr_tag[31] : ~ahb5_addr_tag[31];
   req_pending_transfer = ((req_state == REQ_STATE_STALL) ? 1'b1 : i_ahb5_trans[1]);
   req_cache_start      = req_pending_transfer & conf_cache_on & req_cacheable_addr & ~flush_pending;
   req_bypass_start     = req_pending_transfer &
@@ -369,9 +371,9 @@ generate
         data_fwd_valid[i] <= 1'b0;
       end else begin
         meta_fwd_data[i]  <= meta_update_in[i];
-        meta_fwd_valid[i] <= (meta_update_addr[i] == meta_lookup_addr[i]) & meta_update_we[i];
+        meta_fwd_valid[i] <= (meta_update_addr[i] === meta_lookup_addr[i]) & meta_update_we[i];
         data_fwd_data[i]  <= data_update_in[i];
-        data_fwd_valid[i] <= (data_update_addr[i] == data_lookup_addr[i]) & data_update_we[i];
+        data_fwd_valid[i] <= (data_update_addr[i] === data_lookup_addr[i]) & data_update_we[i];
       end
     end
     assign meta_lookup_out[i] = (meta_fwd_valid[i]) ? meta_fwd_data[i] : meta_lookup_out_[i];
@@ -383,45 +385,53 @@ endgenerate
 generate
   for (i = 0; i < 4; i=i+1) begin
     always @(*) begin
-      lookup_tag[i]   = meta_lookup_out[i] & addr_tag_mask;
-      lookup_valid[i] = |(meta_lookup_out[i] & meta_valid_mask);
-      lookup_hit[i]   = lookup_valid[i] & (lookup_tag[i] == req_addr_tag);
-      lookup_dirty[i] = lookup_valid[i] & ((meta_lookup_out[i] & meta_dirty_mask) >> 1);
+      lookup_tag[i]   = meta_lookup_out[i] & mask_addr_tag;
+      lookup_valid[i] = ((meta_lookup_out[i] & mask_meta_valid) === mask_meta_valid);
+      lookup_hit[i]   = lookup_valid[i] & (lookup_tag[i] === req_addr_tag);
+      lookup_dirty[i] = lookup_valid[i] & ((meta_lookup_out[i] & mask_meta_dirty) === mask_meta_dirty);
       if(i == 2'b00)
-        lookup_repl  = ((meta_lookup_out[2'b00] & meta_repl_mask) >> 2);
+        lookup_repl  = ((meta_lookup_out[2'b00] & mask_meta_repl) >> 2);
     end
   end
 endgenerate
 
 always @(posedge i_clk or negedge i_rst_n)begin
   if(~i_rst_n)begin
-    req_addr <= 32'b0;
-    req_size <= 3'b0;
     req_we   <= 1'b0;
-    
     req_addr_tag    <= 32'b0;
     req_addr_mem_id <= 32'b0;
     req_addr_line   <= 32'b0;
     req_addr_word   <= 32'b0;
-  end else if(
-    ((req_state == REQ_STATE_ADDR) & req_pending_transfer) |
-    ((req_state == REQ_STATE_CACHE) & ~req_write_through & req_hit & req_pending_transfer) |
-    ((req_state == REQ_STATE_BYPASS_RESPONSE) & req_pending_transfer)
-  )begin
-    req_addr <= i_ahb5_addr; 
-    req_size <= i_ahb5_size;
-    req_we   <= i_ahb5_we;
-
-    req_addr_tag    <= ahb5_addr_tag;
-    req_addr_mem_id <= ahb5_addr_mem_id;
-    req_addr_line   <= ahb5_addr_line;
-    req_addr_word   <= ahb5_addr_word;
-    req_data_mask   <= {{8{ahb5_byte_sel[3]}},
-                        {8{ahb5_byte_sel[2]}},
-                        {8{ahb5_byte_sel[1]}},
-                        {8{ahb5_byte_sel[0]}}};
-  end 
+    req_data_mask   <= 32'b0;
+    req_wdata_valid <= 1'b0;
+    req_wdata_      <= 32'b0;
+  end else begin 
+    req_wdata_valid <= 1'b0;
+    if(
+      ((req_state == REQ_STATE_ADDR) & req_pending_transfer) |
+      ((req_state == REQ_STATE_CACHE) & ~req_write_through & req_hit & req_pending_transfer) |
+      ((req_state == REQ_STATE_BYPASS_RESPONSE) & req_pending_transfer)
+    )begin
+      req_we          <= i_ahb5_we;
+      req_addr_tag    <= ahb5_addr_tag;
+      req_addr_mem_id <= ahb5_addr_mem_id;
+      req_addr_line   <= ahb5_addr_line;
+      req_addr_word   <= ahb5_addr_word;
+      req_data_mask   <= {{8{ahb5_byte_sel[3]}},
+                          {8{ahb5_byte_sel[2]}},
+                          {8{ahb5_byte_sel[1]}},
+                          {8{ahb5_byte_sel[0]}}};
+      
+      if(i_ahb5_we)
+        req_wdata_valid <= 1'b1;
+    end 
+    if(req_wdata_valid)
+      req_wdata_      <= i_ahb5_wdata;
+  end
 end
+assign req_wdata = (req_wdata_valid) ? i_ahb5_wdata : 
+                   (req_we)          ? req_wdata_ :
+                                       32'b0;
 
 always @(*)begin
   req_hit = 1'b0;
@@ -571,8 +581,8 @@ always @(posedge i_clk or negedge i_rst_n)begin
         wb_transfer_size      <= ((32'b1) << conf_nb_word_bits);
         wb_transfer_byte_sel  <= 4'b1111;
         wb_transfer_base_addr <= lookup_tag[mem_id] | 
-                                ((({30'b0, mem_id}) << (conf_nb_line_bits + conf_nb_word_bits + conf_nb_byte_bits)) & addr_mem_id_mask) |
-                                ((({23'b0, flush_line}) << (conf_nb_word_bits + conf_nb_byte_bits)) & addr_line_mask);
+                                ((({30'b0, mem_id}) << (conf_nb_line_bits + conf_nb_word_bits + conf_nb_byte_bits)) & mask_addr_mem_id) |
+                                ((({23'b0, flush_line}) << (conf_nb_word_bits + conf_nb_byte_bits)) & mask_addr_line);
         wb_word_offset        <= 4'b0;
       end
     end else if(wb_state == WB_STATE_WDATA_WAIT)begin
@@ -610,7 +620,7 @@ always @(*)begin
     data_update_addr[mem_id] = `WORD_ADDR(req_addr_line | req_addr_word);
     data_update_we[mem_id]   = 1'b1;
     data_update_in[mem_id]   = 
-      (i_ahb5_wdata & req_data_mask) | 
+      (req_wdata & req_data_mask) | 
       (data_lookup_out[mem_id] & ~req_data_mask);
   end 
   else if(req_state == REQ_STATE_EVICT)begin
@@ -642,7 +652,7 @@ always @(*) begin
   if((req_state == REQ_STATE_CACHE) & req_hit & req_we & ~lookup_dirty[mem_id] & ~req_write_through)begin
     meta_update_addr[mem_id] = `LINE_ADDR(req_addr_line);
     meta_update_we[mem_id]   = 1'b1;
-    meta_update_in[mem_id]   = meta_lookup_out[mem_id] | meta_dirty_mask;
+    meta_update_in[mem_id]   = meta_lookup_out[mem_id] | mask_meta_dirty;
   end 
   else if((req_state == REQ_STATE_LOOKUP) &
           ((conf_associativity == CONF_2_WAY_SET) |
@@ -650,13 +660,13 @@ always @(*) begin
     meta_update_addr[2'b00] = `LINE_ADDR(req_addr_line);
     meta_update_we[2'b00]   = 1'b1;
     meta_update_in[2'b00]   = 
-      (meta_lookup_out[2'b00] & ~meta_repl_mask) |
-      ({(lookup_repl + 6'b1), 2'b00} & meta_repl_mask);
+      (meta_lookup_out[2'b00] & ~mask_meta_repl) |
+      ({(lookup_repl + 6'b1), 2'b00} & mask_meta_repl);
   end 
   else if(req_state == REQ_STATE_UPDATE_META)begin
     meta_update_addr[mem_id] = `LINE_ADDR(req_addr_line); 
     meta_update_we[mem_id]   = 1'b1;
-    meta_update_in[mem_id]   = req_addr_tag | {((mem_id == 2'b00) ? lookup_repl : 6'b0), ~meta_dirty_mask[1], meta_valid_mask[0]};
+    meta_update_in[mem_id]   = req_addr_tag | {((mem_id == 2'b00) ? lookup_repl : 6'b0), ~mask_meta_dirty[1], mask_meta_valid[0]};
   end 
   else if((flush_state == FLUSH_STATE_LOOKUP) & ~flush_line_dirty)begin
     meta_update_addr[0] = flush_line;
@@ -734,11 +744,11 @@ always @(*) begin
                        lookup_dirty[2'b01] |
                        lookup_dirty[2'b10] |
                        lookup_dirty[2'b11];
-    flush_line_dirty_mem_id = (lookup_dirty[2'b00] == 1'b1) ? 2'b00 :
-                              (lookup_dirty[2'b01] == 1'b1) ? 2'b01 :
-                              (lookup_dirty[2'b10] == 1'b1) ? 2'b10 :
-                              (lookup_dirty[2'b11] == 1'b1) ? 2'b11 : 
-                              2'b00;
+    flush_line_dirty_mem_id = (lookup_dirty[2'b00]) ? 2'b00 :
+                              (lookup_dirty[2'b01]) ? 2'b01 :
+                              (lookup_dirty[2'b10]) ? 2'b10 :
+                              (lookup_dirty[2'b11]) ? 2'b11 : 
+                                                      2'b00;
     flush_writeback = flush_line_dirty & 
                       (conf_write_policy == CONF_WRITE_BACK) &
                       ((req_state == REQ_STATE_ADDR) | 
@@ -772,7 +782,7 @@ always @(*) begin
       o_wb_cti   = WB_CTI_CLASSIC_CYCLE;
       o_wb_addr  = wb_transfer_base_addr;
       if(wb_transfer_we)  
-        o_wb_wdata = i_ahb5_wdata;
+        o_wb_wdata = req_wdata;
     end
   end
 end
