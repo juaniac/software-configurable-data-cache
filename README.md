@@ -7,5 +7,4 @@ The parameters to be configured are:
 - the size (1kB, 2kB, 4kB, and 8kB),
 - the associativity (off, direct-mapped, 2-way-set-associative, 4-way-set-associative),
 - the cache-line-size (16B, 32B, 64B, 128B),
-- the replacements policy (round-robin, PLRU, LRU),
 - the write policy (write-back, write-through)
